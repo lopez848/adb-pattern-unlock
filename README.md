@@ -98,6 +98,61 @@ waits it out between attempts.
 - Works on the lock screen only; it does not defeat biometrics, remote lock,
   factory-reset protection, or anything you do not already know.
 
+## Operation notes (remote access over the network)
+
+These are field notes from running the toolkit against a Samsung Galaxy S25
+Ultra (SM-S938U) over the LAN, kept so the setup does not have to be
+rediscovered.
+
+### ADB over the network
+
+- Enable network ADB once over USB with `adb tcpip 5555`; then
+  `adb connect <phone-ip>:5555`. With `tcpip 5555` active, `adbd` listens on
+  every interface, so both the Wi-Fi IP and a USB-Ethernet-adapter IP on the
+  same subnet reach the same device.
+- Find the phone when the IP is unknown: scan the subnet for the port, e.g.
+  `for i in $(seq 1 254); do (timeout 1 bash -c "echo >/dev/tcp/192.168.1.$i/5555" 2>/dev/null && echo "$i open") & done; wait`.
+- **A reboot kills it.** `tcpip 5555` does not survive a phone reboot (it reverts
+  to USB mode) and the IP often changes. After a reboot you must re-enable it
+  over USB again, and the connection may come back as `unauthorized` until the
+  on-screen "Allow debugging" prompt is accepted on the phone.
+- **Wireless debugging** (Settings > Developer options > Wireless debugging)
+  survives reboots once paired: `adb pair <ip>:<pair-port> <6-digit-code>`, then
+  `adb connect <ip>:<connect-port>`. The pairing port and code are shown on the
+  phone and change each time. Fully automatic reconnection needs working mDNS
+  (`adb mdns services`); if that comes back empty on the host, you still have to
+  read the new port off the phone after each reboot.
+
+### Mirroring with scrcpy
+
+- `scrcpy --serial <ip>:5555 --no-audio --stay-awake` mirrors the phone.
+  `--no-audio` avoids network audio errors ("Could not open audio device",
+  "Demuxer error") on a flaky link.
+- A desktop launcher helps: a small wrapper that runs
+  `adb connect` (Ethernet IP first, Wi-Fi IP as fallback) and then `scrcpy`,
+  invoked from a `.desktop` file. Use **absolute paths** to `adb` and `scrcpy`
+  inside the wrapper, because a desktop double-click does not inherit
+  `~/.local/bin` in `PATH`.
+
+### Injected taps are rejected by some apps (WhatsApp, banking, etc.)
+
+- `adb shell input tap` / `scrcpy` clicks are *injected* events. Apps that set
+  `android:filterTouchesWhenObscured="true"` (WhatsApp's login "Continuar",
+  many banking apps) silently drop a touch whenever the window is flagged
+  obscured, so the button appears dead to both ADB and the scrcpy mouse while
+  ordinary system dialogs still accept the same taps.
+- Overlays that cause the obscured flag and must be cleared first: RustDesk's
+  floating control (`com.carriez.flutter_hbb`), Messenger chat heads, Samsung
+  Edge panel, and any active **accessibility service** (e.g. Wispr Flow). Check
+  with `adb shell dumpsys window windows | grep -i overlay` and
+  `adb shell settings get secure enabled_accessibility_services`.
+- When the button still rejects injected input, use a **real HID pointer**
+  instead: `scrcpy --mouse=uhid` (virtual hardware mouse over the same ADB link)
+  or a physical USB/OTG mouse on the phone. Hardware pointer events are not
+  filtered.
+- The lock-pattern bouncer is a system window and does **not** filter, which is
+  why `input motionevent` works for unlocking but not for these app buttons.
+
 ## Ethical use
 
 Use this only on devices you own or are explicitly authorized to unlock. The
